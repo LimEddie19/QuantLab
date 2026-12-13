@@ -33,7 +33,7 @@ class ParquetStorage:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
 
-    def load(self, ticker: str) -> pd.DataFrame:
+    def load(self, ticker: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
         path = self._get_path(ticker)
 
         if not path.exists():
@@ -41,7 +41,17 @@ class ParquetStorage:
                 f"No stored data found for {ticker}"
             )
 
-        return pd.read_parquet(path, engine="pyarrow")
+        start_date = pd.Timestamp(start) if start is not None else None
+        end_date = pd.Timestamp(end) if end is not None else None
+
+        if start_date is not None and end_date is not None:
+            if start_date > end_date:
+                raise ValueError("Start date cannot be after end date")
+
+        data = pd.read_parquet(path, engine="pyarrow")
+        data = data.sort_index()
+
+        return data.loc[start_date:end_date]
 
     def exists(self, ticker: str) -> bool:
         return self._get_path(ticker).exists()
@@ -64,3 +74,17 @@ class ParquetStorage:
         # Saves self to temp file (Atomicity)
         # Later os.replace replaces the original with the temp if true in save function
         self.save(ticker, merged)
+
+    def get_date_range(
+            self, ticker: str
+    ) -> tuple[pd.Timestamp, pd.Timestamp] | None: # The function returns either a tuple containing two timestamps or None if no stored data exists
+
+        if not self.exists(ticker):
+            return None
+
+        data = self.load(ticker)
+
+        if data.empty:
+            return None
+
+        return data.index.min(), data.index.max()

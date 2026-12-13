@@ -163,3 +163,18 @@ def test_update_empty_dataframe(tmp_path):
 
     with pytest.raises(ValueError):
         storage.update("NVDA", pd.DataFrame())
+
+def test_get_date_range(tmp_path, sample_data):
+    storage = ParquetStorage(tmp_path)
+    storage.save("NVDA", sample_data)
+
+    start, end = storage.get_date_range("NVDA")
+
+    assert start == pd.Timestamp("2025-01-02")
+    assert end == pd.Timestamp("2025-01-03")
+
+
+def test_get_date_range_missing_ticker(tmp_path):
+    storage = ParquetStorage(tmp_path)
+
+    assert storage.get_date_range("NVDA") is None
