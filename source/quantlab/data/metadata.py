@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from contextlib import contextmanager
 from pathlib import Path
 from collections.abc import Iterator
-
+from typing import Literal # Enum from c++
 
 class MetadataStore:
     def __init__(
@@ -158,3 +158,103 @@ class MetadataStore:
                 raise KeyError(
                     f"Dataset not registered: {ticker}"
                 )
+
+    def start_ingestion_run(
+            self,
+            ticker: str,
+            requested_start: str,
+            requested_end: str,
+    ) -> int:
+        started_at = datetime.now(timezone.utc).isoformat()
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO ingestion_runs (
+                    ticker,
+                    requested_start,
+                    requested_end,
+                    started_at,
+                    status,
+                    rows_downloaded
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ticker,
+                    requested_start,
+                    requested_end,
+                    started_at,
+                    "running",
+                    0,
+                ),
+            )
+
+            return cursor.lastrowid
+
+    def finish_ingestion_run(
+            self,
+            run_id: int,
+            status: Literal["success", "failed", "cached"], # Enumerators from c++
+            rows_downloaded: int = 0,
+            error_message: str | None = None,
+    ) -> None:
+        if status not in ("success", "failed", "cached"):
+            raise ValueError(f"Invalid ingestion status: {status}")
+
+        if rows_downloaded < 0:
+            raise ValueError("rows_downloaded cannot be negative")
+
+        if status == "failed" and not error_message:
+            raise ValueError("Failed runs require an error message")
+
+        if status != "failed" and error_message is not None:
+            raise ValueError("Only failed runs can contain errors")
+
+        if status == "cached" and rows_downloaded != 0:
+            raise ValueError("Cached runs cannot download rows")
+
+        finished_at = datetime.now(timezone.utc).isoformat()
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE ingestion_runs
+                SET finished_at = ?,
+                    status = ?,
+                    rows_downloaded = ?,
+                    error_message = ?
+                WHERE id = ?
+                    AND status = 'running'
+                """,
+                (
+                    finished_at,
+                    status,
+                    rows_downloaded,
+                    error_message,
+                    run_id,
+                ),
+            )
+
+            if cursor.rowcount == 0:
+                raise ValueError(
+                    f"Ingestion run {run_id} does not exist "
+                    "or has already finished"
+                )
+
+    def get_ingestion_runs(
+            self,
+            ticker: str,
+    ) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT *
+                FROM ingestion_runs
+                WHERE ticker = ?
+                ORDER BY started_at DESC, id DESC
+                """,
+                (ticker,),
+            ).fetchall()
+
+            return [dict(row) for row in rows]
