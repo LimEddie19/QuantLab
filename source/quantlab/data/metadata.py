@@ -1,5 +1,6 @@
 import sqlite3
 
+from datetime import datetime, timezone
 from contextlib import contextmanager
 from pathlib import Path
 from collections.abc import Iterator
@@ -82,3 +83,78 @@ class MetadataStore:
                         REFERENCES datasets(ticker)
                 )
             """)
+
+    def register_dataset(
+            self,
+            ticker: str,
+            provider: str,
+            interval: str,
+            auto_adjust: bool,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO datasets (
+                    ticker,
+                    provider,
+                    interval,
+                    auto_adjust
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(ticker) DO NOTHING
+                """,
+                (
+                    ticker,
+                    provider,
+                    interval,
+                    int(auto_adjust),
+                ),
+            )
+
+    def get_dataset(self, ticker: str) -> dict | None:
+        with self._connect() as conn:
+            conn.row_factory = sqlite3.Row
+
+            row = conn.execute(
+                """
+                SELECT *
+                FROM datasets
+                WHERE ticker = ?
+                """,
+                (ticker,),
+            ).fetchone()
+
+            return dict(row) if row is not None else None
+
+    def update_dataset(
+            self,
+            ticker: str,
+            first_date: str,
+            last_date: str,
+            row_count: int,
+    ) -> None:
+        updated_at = datetime.now(timezone.utc).isoformat()
+
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE datasets
+                SET first_date = ?,
+                    last_date = ?,
+                    row_count = ?,
+                    updated_at = ?
+                WHERE ticker = ?
+                """,
+                (
+                    first_date,
+                    last_date,
+                    row_count,
+                    updated_at,
+                    ticker,
+                ),
+            )
+
+            if cursor.rowcount == 0:
+                raise KeyError(
+                    f"Dataset not registered: {ticker}"
+                )
